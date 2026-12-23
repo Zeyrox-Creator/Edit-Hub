@@ -140,13 +140,6 @@ footer{text-align:center;padding:24px;color:#9e8eaf;border-top:1px solid #30203f
 #detailText.full-prompt{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;color:#eee4f7;font-size:14px;padding:18px;margin-top:4px;background:#0d0916;border:1px solid #38264d;border-radius:13px}
 @media(max-width:480px){.prompt-actions button{flex:1;padding:12px 10px;font-size:12px}#detailText.full-prompt{font-size:13px;padding:14px;line-height:1.75}}
 
-
-/* Internet image search controls — keeps the existing gallery layout */
-.internet-search-controls{display:flex;gap:9px;flex-wrap:wrap;margin:-7px 0 15px}
-.search-mode{padding:10px 15px;border:1px solid #7540a8;border-radius:9px;background:#151020;color:#eee;font-weight:700}
-.search-mode.active,.search-go{background:linear-gradient(100deg,#853aff,#d93bd0);border-color:transparent;color:#fff}
-.internet-search-status{font-size:12px;color:#c7b4da;margin:-6px 0 12px;min-height:16px}
-#downloadMaterial[aria-disabled="true"]{opacity:.45;pointer-events:none}
 </style>
 </head>
 
@@ -208,13 +201,7 @@ footer{text-align:center;padding:24px;color:#9e8eaf;border-top:1px solid #30203f
   <button class="back-btn" onclick="showPage('subcategories')">← Back</button>
   <h2 id="galleryHeading">Gallery</h2>
  </div>
- <input id="searchInput" class="search" type="search" placeholder="Search materials..." oninput="onGalleryInput()" onkeydown="if(event.key==='Enter' && gallerySearchMode==='internet'){searchCommonsImages()}">
- <div id="internetSearchControls" class="internet-search-controls" style="display:none">
-  <button id="libraryModeBtn" class="search-mode active" type="button" onclick="setGallerySearchMode('library')">My Library</button>
-  <button id="internetModeBtn" class="search-mode" type="button" onclick="setGallerySearchMode('internet')">Internet Search</button>
-  <button id="commonsSearchBtn" class="search-mode search-go" type="button" onclick="searchCommonsImages()">Search</button>
- </div>
- <p id="internetSearchStatus" class="internet-search-status" aria-live="polite"></p>
+ <input id="searchInput" class="search" type="search" placeholder="Search materials..." oninput="renderGallery()">
  <div class="item-grid" id="itemGrid"></div>
 </section>
 
@@ -235,7 +222,7 @@ footer{text-align:center;padding:24px;color:#9e8eaf;border-top:1px solid #30203f
   </div>
   <p id="detailText"></p>
   <div id="imageActions" class="detail-actions" style="display:none">
-   <a id="downloadMaterial" href="#" download onclick="downloadCurrentImage(event)">⬇ Download</a>
+   <a id="downloadMaterial" href="#" download>⬇ Download</a>
    <button type="button" onclick="shareCurrent()">↗ Share</button>
   </div>
   <a id="detailFile" class="detail-file" style="display:none" target="_blank" rel="noopener">Open material file</a>
@@ -618,9 +605,6 @@ let selectedCategory='';
 let selectedSub='';
 let currentItem=null;
 let previousPage='gallery';
-let gallerySearchMode='library';
-let commonsResults=[];
-let commonsSearchToken=0;
 
 const pages=['home','categories','subcategories','gallery','detail'];
 
@@ -640,12 +624,6 @@ function openCategory(index){
 
 function openGallery(sub){
  selectedSub=sub;
- gallerySearchMode='library';
- commonsResults=[];
- document.getElementById('internetSearchControls').style.display=selectedCategory==='PNG Material'?'flex':'none';
- document.getElementById('internetSearchStatus').textContent='';
- document.getElementById('libraryModeBtn').classList.add('active');
- document.getElementById('internetModeBtn').classList.remove('active');
  history.replaceState({view:'gallery',sub},'', '#gallery='+encodeURIComponent(sub));
  document.getElementById('galleryHeading').textContent=selectedCategory+' / '+sub;
  document.getElementById('searchInput').value='';
@@ -661,90 +639,9 @@ function searchAllMaterials(value){
  showPage('gallery');
 }
 
-function onGalleryInput(){
- if(gallerySearchMode==='library'){renderGallery();}
- else{document.getElementById('internetSearchStatus').textContent='Press Search to find PNG images on Wikimedia Commons.';}
-}
-function setGallerySearchMode(mode){
- gallerySearchMode=mode;
- document.getElementById('libraryModeBtn').classList.toggle('active',mode==='library');
- document.getElementById('internetModeBtn').classList.toggle('active',mode==='internet');
- document.getElementById('internetSearchStatus').textContent=mode==='internet'?'Search Wikimedia Commons for PNG images. Each result shows its creator and licence.':'';
- renderGallery();
-}
-function commonsPlainText(value){
- if(!value)return '';
- const holder=document.createElement('div');
- holder.innerHTML=String(value);
- return (holder.textContent||holder.innerText||'').trim();
-}
-async function searchCommonsImages(){
- if(selectedCategory!=='PNG Material')return;
- const typed=document.getElementById('searchInput').value.trim();
- const subTerm=selectedSub==='Logo'?'logo':selectedSub==='Gaming'?'gaming':selectedSub==='Natural'?'nature':'';
- const term=[typed,subTerm,'PNG'].filter(Boolean).join(' ').trim();
- if(!term){document.getElementById('internetSearchStatus').textContent='Enter a search word first.';return;}
- const token=++commonsSearchToken;
- const status=document.getElementById('internetSearchStatus');
- const grid=document.getElementById('itemGrid');
- status.textContent='Searching Wikimedia Commons for PNG images...';
- grid.innerHTML='<div class="empty">Searching for images...</div>';
- try{
-  const params=new URLSearchParams({
-   action:'query',generator:'search',gsrsearch:term,gsrnamespace:'6',gsrlimit:'50',
-   prop:'imageinfo',iiprop:'url|mime|extmetadata',iiurlwidth:'480',
-   format:'json',formatversion:'2',origin:'*'
-  });
-  const response=await fetch('https://commons.wikimedia.org/w/api.php?'+params.toString());
-  if(!response.ok)throw new Error('Search service unavailable');
-  const data=await response.json();
-  if(token!==commonsSearchToken)return;
-  const pages=data.query?.pages||[];
-  commonsResults=pages.map(page=>{
-   const info=page.imageinfo&&page.imageinfo[0];
-   if(!info||info.mime!=='image/png'||!info.url)return null;
-   const meta=info.extmetadata||{};
-   const license=commonsPlainText(meta.LicenseShortName?.value||meta.UsageTerms?.value);
-   const licenseUrl=meta.LicenseUrl?.value||'';
-   const restrictions=commonsPlainText(meta.Restrictions?.value||'');
-   const nonFree=String(meta.NonFree?.value||'').toLowerCase()==='true';
-   const creator=commonsPlainText(meta.Attribution?.value||meta.Artist?.value||meta.Credit?.value||'Not listed');
-   return {
-    name:page.title.replace(/^File:/,''),
-    category:'PNG Material',sub:selectedSub||'Trending',
-    file:info.url,preview:info.thumburl||info.url,source:info.descriptionurl,
-    type:'commons-image',creator,license,licenseUrl,restrictions,
-    downloadAllowed:!!license&&!nonFree&&!restrictions
-   };
-  }).filter(Boolean);
-  renderGallery();
-  status.textContent=commonsResults.length
-   ? commonsResults.length+' PNG results found on Wikimedia Commons. Check each licence and creator before reuse.'
-   : 'No PNG results found for this search. Try a different keyword.';
- }catch(error){
-  if(token!==commonsSearchToken)return;
-  commonsResults=[];
-  grid.innerHTML='<div class="empty">Image search is temporarily unavailable. Please try again later.</div>';
-  status.textContent='Could not connect to Wikimedia Commons.';
- }
-}
 function renderGallery(){
  const query=document.getElementById('searchInput').value.toLowerCase();
  const grid=document.getElementById('itemGrid');
- if(gallerySearchMode==='internet'){
-  grid.innerHTML='';
-  if(!commonsResults.length){grid.innerHTML='<div class="empty">Search the internet to see PNG results here.</div>';return;}
-  commonsResults.forEach(item=>{
-   const card=document.createElement('div');card.className='item';card.tabIndex=0;card.setAttribute('role','button');
-   card.onclick=()=>openDetail(item,false);
-   card.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openDetail(item,false);}};
-   const img=document.createElement('img');img.src=item.preview;img.alt=item.name;img.loading='lazy';card.appendChild(img);
-   const title=document.createElement('h3');title.textContent=item.name;
-   const desc=document.createElement('p');desc.className='item-code';desc.textContent=(item.license||'Licence details unavailable')+' • Wikimedia Commons';
-   card.append(title,desc);grid.appendChild(card);
-  });
-  return;
- }
  const list=materials.filter(x=>{
   const searchable=[x.name,x.code,x.searchName,x.category,x.sub,x.text].filter(Boolean).join(' ').toLowerCase();
   const matches=searchable.includes(query);
@@ -787,7 +684,6 @@ function renderGallery(){
 }
 
 function openDetail(item, pushHistory=true){
- if(item.type==='commons-image'){pushHistory=false;}
  if(pushHistory){
   const key=item.file||item.name;
   const params=new URLSearchParams();
@@ -801,18 +697,16 @@ function openDetail(item, pushHistory=true){
  previousPage='gallery';
  document.getElementById('detailTitle').textContent=(item.code ? item.code+' • ' : '')+item.name;
  const isPrompt=item.type==='prompt';
- const isImage=item.type==='commons-image'||(item.file && /\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(item.file));
- const commonsInfo=item.type==='commons-image'?'Creator: '+item.creator+'\nLicence: '+(item.license||'Not identified')+'\n'+(item.restrictions?'Reuse note: '+item.restrictions:'')+'\nUse the source link below to review the full licence details.':'';
- document.getElementById('detailText').textContent=isPrompt?(item.text||'No prompt is available for this material.'):(item.type==='commons-image'?commonsInfo:(isImage?'Preview the selected material below. Download it directly from EDIT BY ZEYROX or share this material.':(item.text||'No prompt is available for this material.')));
+ const isImage=item.file && /\.(png|jpe?g|gif|webp|svg)$/i.test(item.file);
+ document.getElementById('detailText').textContent=isPrompt?(item.text||'No prompt is available for this material.'):(isImage?'Preview the selected material below. Download it directly from EDIT BY ZEYROX or share this material.':(item.text||'No prompt is available for this material.'));
  document.getElementById('detailText').classList.toggle('full-prompt',isPrompt);
  const preview=document.getElementById('detailPreview');
  const fileLink=document.getElementById('detailFile');
  preview.style.display=isImage?'block':'none';
  preview.removeAttribute('src');
- if(isImage){preview.src=item.preview||item.file;}
- fileLink.style.display=item.type==='commons-image'?'inline-block':(item.file && !isImage?'inline-block':'none');
- if(item.type==='commons-image'){fileLink.href=item.source;fileLink.textContent='View original source & full licence ↗';}
- else if(item.file && !isImage){fileLink.href=item.file;fileLink.textContent=item.type==='external'?'Preview & download on source site ↗':'Open material file';}
+ if(isImage){preview.src=item.file;}
+ fileLink.style.display=item.file && !isImage?'inline-block':'none';
+ if(item.file && !isImage){fileLink.href=item.file;fileLink.textContent=item.type==='external'?'Preview & download on source site ↗':'Open material file';}
  else{fileLink.removeAttribute('href');}
  const actions=document.getElementById('imageActions');
  const promptActions=document.getElementById('promptActions');
@@ -823,9 +717,7 @@ function openDetail(item, pushHistory=true){
  if(isImage && !isPrompt){
   const download=document.getElementById('downloadMaterial');
   download.href=item.file;
-  download.download=item.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.'+(item.type==='commons-image'?'png':item.file.split('.').pop().split('?')[0]);
-  download.setAttribute('aria-disabled',item.type==='commons-image'&&!item.downloadAllowed?'true':'false');
-  download.textContent=item.type==='commons-image'&&!item.downloadAllowed?'Download unavailable':'⬇ Download';
+  download.download=item.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.'+item.file.split('.').pop();
  }
  const relatedGrid=document.getElementById('relatedGrid');
  relatedGrid.innerHTML='';
@@ -872,7 +764,6 @@ function openDetail(item, pushHistory=true){
 }
 
 function backToGallery(){
- if(currentItem&&currentItem.type==='commons-image'){showPage('gallery');return;}
  if(document.referrer && new URL(document.referrer).origin===location.origin){history.back();return;}
  const params=new URLSearchParams();
  params.set('category',selectedCategory||'PNG Material');
@@ -895,28 +786,6 @@ window.addEventListener('popstate',function(event){
  showPage('home');
 });
 
-async function downloadCurrentImage(event){
- if(!currentItem||currentItem.type!=='commons-image')return;
- if(event)event.preventDefault();
- if(!currentItem.downloadAllowed){
-  alert('This result does not have clear reuse licence details. Open the source page to review its terms.');
-  return;
- }
- try{
-  const response=await fetch(currentItem.file);
-  if(!response.ok)throw new Error('Download failed');
-  const blob=await response.blob();
-  const objectUrl=URL.createObjectURL(blob);
-  const link=document.createElement('a');
-  link.href=objectUrl;
-  link.download=currentItem.name.replace(/[^a-z0-9._-]+/gi,'-').replace(/-+/g,'-');
-  document.body.appendChild(link);link.click();link.remove();
-  setTimeout(()=>URL.revokeObjectURL(objectUrl),1500);
- }catch(error){
-  alert('Direct download is unavailable in this browser. Open the original source and use its download option.');
-  if(currentItem.source)window.open(currentItem.source,'_blank','noopener');
- }
-}
 function copyCurrent(){
  if(!currentItem)return;
  copyText(currentItem.type==='external' ? currentItem.code : (currentItem.text||currentItem.name));
@@ -965,7 +834,6 @@ async function shareCurrent(){
  }else if(category && sub){
   const categoryIndex=categories.findIndex(item=>item.name===category);
   if(categoryIndex>=0) document.getElementById('categoryHeading').textContent=category;
-  document.getElementById('internetSearchControls').style.display=category==='PNG Material'?'flex':'none';
   document.getElementById('galleryHeading').textContent=category+' / '+sub;
   renderGallery();
   showPage('gallery');
