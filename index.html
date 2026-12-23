@@ -965,6 +965,7 @@ async function shareCurrent(){
  }else if(category && sub){
   const categoryIndex=categories.findIndex(item=>item.name===category);
   if(categoryIndex>=0) document.getElementById('categoryHeading').textContent=category;
+  document.getElementById('internetSearchControls').style.display=category==='PNG Material'?'flex':'none';
   document.getElementById('galleryHeading').textContent=category+' / '+sub;
   renderGallery();
   showPage('gallery');
